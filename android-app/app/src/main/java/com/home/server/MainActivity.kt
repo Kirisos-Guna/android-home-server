@@ -475,7 +475,9 @@ private fun UpdateBanner() {
 
     LaunchedEffect(UpdateState.trigger) {
         msg = null
-        rel = try { Updater.check(ctx) } catch (e: Exception) { null }
+        rel = try { Updater.check(ctx) } catch (e: Exception) {
+            android.util.Log.w("HomeServer", "update check failed", e); null
+        }
         if (rel == null && UpdateState.manual) msg = "You're on the latest version (v${Updater.currentVersion(ctx)})"
         if (rel != null) dismissed = false
         UpdateState.manual = false

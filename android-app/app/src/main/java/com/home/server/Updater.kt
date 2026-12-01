@@ -28,7 +28,10 @@ object Updater {
         c.connectTimeout = 8000; c.readTimeout = 10000
         c.setRequestProperty("Accept", "application/vnd.github+json")
         try {
-            if (c.responseCode != 200) return@withContext null
+            if (c.responseCode != 200) {
+                android.util.Log.w("HomeServer", "update check: HTTP ${c.responseCode}")
+                return@withContext null
+            }
             val o = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
             val tag = o.optString("tag_name").removePrefix("v")
             val assets = o.optJSONArray("assets") ?: return@withContext null
