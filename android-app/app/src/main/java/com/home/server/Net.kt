@@ -25,6 +25,21 @@ enum class Link { WIFI, VPN, CELLULAR, NONE, OTHER }
 object Net {
     const val DEFAULT_PORT = 8080
 
+    /** Android 17 (API 37) blocks LAN connections unless this runtime permission is granted. */
+    const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
+
+    fun needsLocalNetworkPermission(ctx: Context): Boolean =
+        android.os.Build.VERSION.SDK_INT >= 37 &&
+            ctx.checkSelfPermission(LOCAL_NETWORK_PERMISSION) != android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    fun openAppSettings(ctx: Context) {
+        ctx.startActivity(
+            android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.parse("package:${ctx.packageName}"))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
     /** Accepts "192.168.1.10", "192.168.1.10:8080", "http://host/" ... and returns http://host:port */
     fun normalize(input: String): String {
         var s = input.trim().trimEnd('/')
@@ -66,6 +81,8 @@ object Net {
         val l = link(ctx)
         val where = url.removePrefix("http://").removePrefix("https://")
         return when {
+            needsLocalNetworkPermission(ctx) ->
+                "Home Server isn't allowed to reach devices on your Wi-Fi. Tap \"Allow local network access\" below."
             l == Link.NONE -> "No internet connection. Turn on Wi-Fi."
             l == Link.CELLULAR ->
                 "You're on mobile data. Connect to your home Wi-Fi, or turn on Tailscale to reach the server from outside."

@@ -104,6 +104,7 @@ private fun Login(api: Api, onDone: () -> Unit) {
         verticalArrangement = Arrangement.Center,
     ) {
         UpdateBanner()
+        LocalNetworkGate(onGranted = { err = null; info = "Local network access allowed. Tap Sign in." })
         Logo()
         Spacer(Modifier.height(18.dp))
         Text("Home Server", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
@@ -234,6 +235,7 @@ private fun Dashboard(api: Api, onLogout: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item { UpdateBanner() }
+            item { LocalNetworkGate(onGranted = { tick++ }) }
             item { Header(stats, online, onRefresh = { tick++ }, onLogout = onLogout) }
             if (!online && offlineMsg != null) item {
                 Text(
@@ -455,6 +457,51 @@ private fun Chip(text: String, enabled: Boolean = true, accent: Boolean = false,
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     )
+}
+
+// ---- Android 17 local network permission -----------------------------------
+/**
+ * Asks once on first show; afterwards renders a card with a button while the
+ * permission is missing. Opens app settings if the system won't ask again.
+ */
+@Composable
+private fun LocalNetworkGate(onGranted: () -> Unit = {}) {
+    val ctx = LocalContext.current
+    var need by remember { mutableStateOf(Net.needsLocalNetworkPermission(ctx)) }
+    var denials by remember { mutableIntStateOf(0) }
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        need = !granted
+        if (granted) onGranted() else denials++
+    }
+    LaunchedEffect(Unit) { if (need) launcher.launch(Net.LOCAL_NETWORK_PERMISSION) }
+    // re-check when returning from Settings
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val now = Net.needsLocalNetworkPermission(ctx)
+                if (need && !now) onGranted()
+                need = now
+            }
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    if (!need) return
+    Card(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        Text("Local network access needed", fontWeight = FontWeight.SemiBold, color = Amber)
+        Text(
+            "Android blocks apps from reaching devices on your Wi-Fi (like your server at 192.168.x.x) " +
+                "until you allow it. Without this the app can't connect.",
+            color = Muted, fontSize = 12.5.sp, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
+        )
+        Button(
+            onClick = { if (denials >= 2) Net.openAppSettings(ctx) else launcher.launch(Net.LOCAL_NETWORK_PERMISSION) },
+            modifier = Modifier.fillMaxWidth().height(44.dp), shape = RoundedCornerShape(12.dp),
+        ) { Text(if (denials >= 2) "Open settings → Permissions" else "Allow local network access", fontWeight = FontWeight.SemiBold) }
+    }
 }
 
 // ---- in-app update ---------------------------------------------------------
