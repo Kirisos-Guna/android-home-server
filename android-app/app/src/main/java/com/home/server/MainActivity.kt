@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -80,13 +81,29 @@ private fun Login(api: Api, onDone: () -> Unit) {
     var url by remember { mutableStateOf(api.baseUrl) }
     var pw by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var finding by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
+    var info by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    val link = remember { Net.link(ctx) }
+
+    fun find() {
+        finding = true; err = null; info = "Searching your Wi-Fi for the server…"
+        scope.launch {
+            val found = Net.discover(ctx, Net.normalize(url))
+            finding = false
+            if (found != null) { url = found.removePrefix("http://"); info = "Found server at ${url}"; api.baseUrl = found }
+            else { info = null; err = if (Net.link(ctx) == Link.CELLULAR) Net.explain(ctx, Exception(), url)
+                   else "No server found on this Wi-Fi. Is this phone on the same Wi-Fi as the server, and is the server on?" }
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(24.dp),
         verticalArrangement = Arrangement.Center,
     ) {
+        UpdateBanner()
         Logo()
         Spacer(Modifier.height(18.dp))
         Text("Home Server", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
@@ -104,27 +121,48 @@ private fun Login(api: Api, onDone: () -> Unit) {
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             modifier = Modifier.fillMaxWidth(), colors = fieldColors(),
         )
-        Text(err ?: "", color = Red, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp).height(20.dp))
+        if (link == Link.CELLULAR) Text(
+            "⚠ You're on mobile data. Connect to your home Wi-Fi (or Tailscale) to reach the server.",
+            color = Amber, fontSize = 12.5.sp, modifier = Modifier.padding(top = 8.dp),
+        )
+        Text(
+            err ?: info ?: "", color = if (err != null) Red else Muted, fontSize = 13.sp,
+            modifier = Modifier.padding(top = 8.dp).heightIn(min = 20.dp),
+        )
         Button(
             onClick = {
-                busy = true; err = null
+                busy = true; err = null; info = null
                 scope.launch {
                     api.baseUrl = url
                     err = try {
                         if (api.login(pw)) { onDone(); null } else "Wrong password"
                     } catch (e: Exception) {
-                        "Can't reach server: ${e.message ?: e.javaClass.simpleName}"
+                        // maybe the server's IP changed: look for it on this Wi-Fi and retry once
+                        info = "Can't reach ${api.baseUrl.removePrefix("http://")} – searching your Wi-Fi…"
+                        val found = Net.discover(ctx, null)
+                        if (found != null && found != api.baseUrl) {
+                            api.baseUrl = found; url = found.removePrefix("http://")
+                            try { if (api.login(pw)) { onDone(); null } else "Wrong password" }
+                            catch (e2: Exception) { Net.explain(ctx, e2, api.baseUrl) }
+                        } else Net.explain(ctx, e, api.baseUrl)
                     }
+                    if (err != null) info = null
                     busy = false
                 }
             },
-            enabled = !busy && pw.isNotBlank(),
+            enabled = !busy && !finding && pw.isNotBlank(),
             modifier = Modifier.fillMaxWidth().height(50.dp),
             shape = RoundedCornerShape(12.dp),
         ) { Text(if (busy) "Connecting…" else "Sign in", fontWeight = FontWeight.SemiBold) }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = { find() }, enabled = !busy && !finding,
+            modifier = Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(12.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Line),
+        ) { Text(if (finding) "Searching…" else "Find server on this Wi-Fi", color = TextC) }
         Spacer(Modifier.height(14.dp))
         Text(
-            "Away from home? Turn on Tailscale and use the server's 100.x.x.x address.",
+            "Away from home? Turn on Tailscale and use the server's 100.x.x.x address.  ·  v${Updater.currentVersion(ctx)}",
             color = Muted, fontSize = 12.sp,
         )
     }
@@ -138,11 +176,15 @@ private fun fieldColors() = OutlinedTextFieldDefaults.colors(
 
 @Composable
 private fun Logo(size: Int = 44) {
-    Box(
-        Modifier.size(size.dp).clip(RoundedCornerShape(12.dp))
-            .background(Brush.linearGradient(listOf(Green, Blue))),
-        contentAlignment = Alignment.Center,
-    ) { Text("HS", color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size / 2.6).sp) }
+    // same artwork as the launcher icon
+    androidx.compose.foundation.Image(
+        painter = androidx.compose.ui.res.painterResource(R.drawable.ic_launcher),
+        contentDescription = "Home Server",
+        modifier = Modifier.size(size.dp).clip(RoundedCornerShape((size * 0.27).dp))
+            .border(1.dp, Line, RoundedCornerShape((size * 0.27).dp))
+            // launcher art has adaptive-icon padding: zoom in so the rack fills the badge
+            .graphicsLayer(scaleX = 1.6f, scaleY = 1.6f),
+    )
 }
 
 // ---- Dashboard -------------------------------------------------------------
@@ -154,14 +196,27 @@ private fun Dashboard(api: Api, onLogout: () -> Unit) {
     var tick by remember { mutableIntStateOf(0) }
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var fails by remember { mutableIntStateOf(0) }
+    var offlineMsg by remember { mutableStateOf<String?>(null) }
 
     suspend fun load() {
         try {
-            stats = api.stats(); services = api.services(); online = true
+            stats = api.stats(); services = api.services(); online = true; fails = 0; offlineMsg = null
         } catch (e: AuthException) {
             onLogout()
         } catch (e: Exception) {
-            online = false
+            online = false; fails++
+            offlineMsg = Net.explain(ctx, e, api.baseUrl)
+            // after a few misses, check whether the server moved to another IP on this Wi-Fi
+            if (fails % 3 == 0 && Net.link(ctx) != Link.CELLULAR) {
+                Net.discover(ctx, null)?.let { found ->
+                    if (found != api.baseUrl) {
+                        api.baseUrl = found
+                        snack.showSnackbar("Server found at ${found.removePrefix("http://")}")
+                    }
+                }
+            }
         }
     }
     LaunchedEffect(tick) {
@@ -178,7 +233,15 @@ private fun Dashboard(api: Api, onLogout: () -> Unit) {
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item { UpdateBanner() }
             item { Header(stats, online, onRefresh = { tick++ }, onLogout = onLogout) }
+            if (!online && offlineMsg != null) item {
+                Text(
+                    offlineMsg!!, color = Amber, fontSize = 13.sp,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(Panel).border(1.dp, Amber.copy(alpha = .4f), RoundedCornerShape(12.dp)).padding(12.dp),
+                )
+            }
             stats?.let { s ->
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -245,6 +308,7 @@ private fun Header(s: Stats?, online: Boolean, onRefresh: () -> Unit, onLogout: 
             TextButton(onClick = { menu = true }) { Text("•••", color = Muted) }
             DropdownMenu(menu, { menu = false }, containerColor = Panel2) {
                 DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; onRefresh() })
+                DropdownMenuItem(text = { Text("Check for updates") }, onClick = { menu = false; UpdateState.recheck() })
                 DropdownMenuItem(text = { Text("Sign out") }, onClick = { menu = false; onLogout() })
             }
         }
@@ -391,6 +455,75 @@ private fun Chip(text: String, enabled: Boolean = true, accent: Boolean = false,
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     )
+}
+
+// ---- in-app update ---------------------------------------------------------
+object UpdateState {
+    var trigger by mutableIntStateOf(0)
+    var manual by mutableStateOf(false)
+    fun recheck() { manual = true; trigger++ }
+}
+
+@Composable
+private fun UpdateBanner() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var rel by remember { mutableStateOf<Release?>(null) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    var progress by remember { mutableStateOf<Float?>(null) }
+    var dismissed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(UpdateState.trigger) {
+        msg = null
+        rel = try { Updater.check(ctx) } catch (e: Exception) { null }
+        if (rel == null && UpdateState.manual) msg = "You're on the latest version (v${Updater.currentVersion(ctx)})"
+        if (rel != null) dismissed = false
+        UpdateState.manual = false
+    }
+    LaunchedEffect(msg) { if (msg != null) { delay(3500); msg = null } }
+
+    msg?.let {
+        Text(it, color = Muted, fontSize = 12.5.sp, modifier = Modifier.padding(bottom = 10.dp))
+    }
+    val r = rel ?: return
+    if (dismissed) return
+    Card(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Update available · v${r.version}", fontWeight = FontWeight.SemiBold, color = Green)
+                Text("You have v${Updater.currentVersion(ctx)} · ${"%.1f".format(r.size / 1048576.0)} MB",
+                    color = Muted, fontSize = 12.sp)
+            }
+            if (progress == null) TextButton(onClick = { dismissed = true }) { Text("Later", color = Muted) }
+        }
+        progress?.let { p ->
+            Box(Modifier.padding(top = 10.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(6.dp)).background(Panel2)) {
+                Box(Modifier.fillMaxWidth(p).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(Green))
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Button(
+            onClick = {
+                if (!Updater.canInstall(ctx)) {
+                    Updater.openInstallPermission(ctx)
+                    msg = "Allow \"Install unknown apps\" for Home Server, then tap Update again"
+                    return@Button
+                }
+                progress = 0f
+                scope.launch {
+                    try {
+                        val apk = Updater.download(ctx, r) { progress = it }
+                        Updater.install(ctx, apk)
+                    } catch (e: Exception) {
+                        msg = "Download failed: ${e.message ?: e.javaClass.simpleName}"
+                    }
+                    progress = null
+                }
+            },
+            enabled = progress == null,
+            modifier = Modifier.fillMaxWidth().height(44.dp), shape = RoundedCornerShape(12.dp),
+        ) { Text(if (progress != null) "Downloading ${(progress!! * 100).toInt()}%" else "Update now", fontWeight = FontWeight.SemiBold) }
+    }
 }
 
 // ---- formatting ------------------------------------------------------------

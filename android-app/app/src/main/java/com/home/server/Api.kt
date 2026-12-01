@@ -51,7 +51,7 @@ class Api(ctx: Context) {
 
     var baseUrl: String
         get() = prefs.getString("url", "http://192.168.1.10:8080")!!
-        set(v) = prefs.edit().putString("url", v.trim().trimEnd('/')).apply()
+        set(v) = prefs.edit().putString("url", Net.normalize(v)).apply()
 
     private var cookie: String?
         get() = prefs.getString("cookie", null)
