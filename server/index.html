@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Home Server</title>
+<style>
+/* AMOLED: true black background, near-black surfaces, thin hairlines */
+:root{
+  color-scheme:dark;
+  --bg:#000000;--panel:#070707;--panel2:#101010;--line:#1c1c1c;--text:#f2f2f2;--muted:#8a8a8a;
+  --accent:#3ddc84;--accent2:#4da3ff;--warn:#ffb020;--bad:#ff5c5c;--radius:16px;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:20px 16px 48px}
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:20px}
+.logo{width:40px;height:40px;border-radius:11px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center;color:#fff;font-weight:700}
+h1{font-size:19px;margin:0}
+.sub{color:var(--muted);font-size:13px}
+.sub code{font-family:var(--mono);color:var(--text)}
+.spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:99px;background:var(--panel);border:1px solid var(--line);font-size:12px;color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 25%,transparent)}
+.dot.down{background:var(--bad);box-shadow:0 0 0 3px color-mix(in srgb,var(--bad) 25%,transparent)}
+.dot.idle{background:var(--muted);box-shadow:none}
+button{font:inherit;cursor:pointer;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--text);padding:6px 11px}
+button:hover{border-color:var(--accent2)}
+button:disabled{opacity:.5;cursor:default}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.grid{display:grid;gap:14px}
+.stats{grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px;transition:border-color .2s}
+.card:hover{border-color:#2a2a2a}
+.card h3{margin:0 0 10px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600;display:flex;justify-content:space-between}
+.big{font-size:30px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.big small{font-size:14px;color:var(--muted);font-weight:500;margin-left:3px}
+.meta{color:var(--muted);font-size:12.5px;margin-top:2px;font-variant-numeric:tabular-nums}
+.bar{height:7px;border-radius:9px;background:var(--panel2);overflow:hidden;margin-top:10px}
+.bar>i{display:block;height:100%;border-radius:9px;background:var(--accent);transition:width .6s}
+canvas.spark{width:100%;height:44px;display:block;margin-top:10px}
+.cores{display:grid;grid-template-columns:repeat(8,1fr);gap:5px;margin-top:12px}
+.core{height:34px;background:var(--panel2);border-radius:6px;position:relative;overflow:hidden}
+.core i{position:absolute;bottom:0;left:0;right:0;background:color-mix(in srgb,var(--accent2) 70%,transparent);transition:height .6s}
+.core span{position:absolute;inset:auto 0 2px;text-align:center;font-size:9px;color:var(--text);font-family:var(--mono)}
+section{margin-top:26px}
+section>h2{font-size:15px;margin:0 0 12px;display:flex;align-items:center;gap:10px}
+section>h2 .sub{font-weight:400}
+.svcs{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.svc{display:flex;flex-direction:column;gap:10px}
+.svc-top{display:flex;align-items:center;gap:10px}
+.svc-ico{width:34px;height:34px;border-radius:9px;background:var(--panel2);display:grid;place-items:center;font-size:17px}
+.svc-name{font-weight:600}
+.svc-desc{color:var(--muted);font-size:12.5px}
+.svc-actions{display:flex;gap:6px;flex-wrap:wrap}
+.svc-actions a{margin-left:auto}
+a.link{color:var(--accent2);text-decoration:none;font-size:13px;align-self:center}
+a.link:hover{text-decoration:underline}
+pre.log{margin:0;max-height:220px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:10px;font:11.5px/1.5 var(--mono);white-space:pre-wrap;word-break:break-all;color:var(--muted)}
+.tips{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.tips code{display:block;font-family:var(--mono);font-size:12px;background:var(--panel2);border-radius:8px;padding:8px 10px;margin-top:6px;overflow-x:auto;white-space:nowrap}
+#login{position:fixed;inset:0;background:var(--bg);display:none;place-items:center;z-index:9;padding:16px}
+#login form{width:100%;max-width:340px}
+#login input{width:100%;font:inherit;padding:10px 12px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--text);margin:12px 0}
+.err{color:var(--bad);font-size:13px;min-height:18px}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);padding:9px 14px;border-radius:10px;opacity:0;transition:opacity .3s;pointer-events:none}
+.toast.show{opacity:1}
+@media (max-width:520px){.big{font-size:26px}.cores{grid-template-columns:repeat(4,1fr)}}
+</style>
+</head>
+<body>
+<div id="login"><form class="card" onsubmit="return login(event)">
+  <div class="logo">HS</div>
+  <h1 style="margin-top:14px">Home Server</h1>
+  <div class="sub">Enter the dashboard password</div>
+  <input id="pw" type="password" autocomplete="current-password" placeholder="Password" autofocus>
+  <div class="err" id="lerr"></div>
+  <button class="primary" style="width:100%">Sign in</button>
+</form></div>
+
+<div class="wrap">
+  <header>
+    <div class="logo">HS</div>
+    <div>
+      <h1 id="host">Home Server</h1>
+      <div class="sub">OPPO A3s · Android 8.1 · <code id="ip">–</code></div>
+    </div>
+    <div class="spacer"></div>
+    <span class="pill"><span class="dot" id="live"></span><span id="livetxt">Connecting…</span></span>
+    <span class="pill" id="uptime">up –</span>
+    <span class="pill" id="upd" title="Weekly auto-update: Sunday 3:30 AM">updates: pending first run</span>
+    <button onclick="logout()">Sign out</button>
+  </header>
+
+  <div class="grid stats">
+    <div class="card"><h3>CPU activity <span id="load">clock-based</span></h3>
+      <div class="big" id="cpu">–<small>%</small></div>
+      <div class="cores" id="cores"></div>
+      <canvas class="spark" id="sp-cpu"></canvas></div>
+    <div class="card"><h3>Memory</h3>
+      <div class="big" id="ram">–<small>%</small></div>
+      <div class="meta" id="ramtxt"></div>
+      <div class="bar"><i id="rambar" style="width:0"></i></div>
+      <canvas class="spark" id="sp-ram"></canvas></div>
+    <div class="card"><h3>Storage</h3>
+      <div class="big" id="disk">–<small>%</small></div>
+      <div class="meta" id="disktxt"></div>
+      <div class="bar"><i id="diskbar" style="width:0"></i></div>
+      <div class="meta" style="margin-top:12px" id="hubup"></div></div>
+    <div class="card"><h3>Power &amp; heat <span id="health"></span></h3>
+      <div class="big" id="bat">–<small>%</small></div>
+      <div class="meta" id="battxt"></div>
+      <div class="bar"><i id="batbar" style="width:0"></i></div>
+      <canvas class="spark" id="sp-temp"></canvas></div>
+  </div>
+
+  <section>
+    <h2>Services <span class="sub" id="svcsum"></span></h2>
+    <div class="grid svcs" id="svcs"></div>
+  </section>
+
+  <section>
+    <h2>Quick access</h2>
+    <div class="grid tips">
+      <div class="card"><h3>SSH from your laptop</h3><div class="sub">Key-based login on port 8022</div>
+        <code id="sshcmd">ssh -p 8022 user@ip</code></div>
+      <div class="card"><h3>Add your own project</h3><div class="sub">Put it in <b>~/projects/&lt;name&gt;</b> with a <b>run.sh</b>, then:</div>
+        <code>hs-add &lt;name&gt; &lt;port&gt;</code></div>
+      <div class="card"><h3>Linux (Debian) shell</h3><div class="sub">Full apt-based distro for heavier tools</div>
+        <code>proot-distro login debian</code></div>
+    </div>
+  </section>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const fmtB = b => { if (b == null) return '–'; const u=['B','KB','MB','GB','TB']; let i=0; while (b>=1024&&i<4){b/=1024;i++} return b.toFixed(i>2?1:0)+' '+u[i]; };
+const fmtT = s => { if (s == null) return '–'; s=Math.floor(s); const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60); return d?`${d}d ${h}h`:h?`${h}h ${m}m`:`${m}m`; };
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const ICONS = {hub:'🏠',ssh:'🔐',files:'📁',n8n:'⚙️',python:'🐍',node:'🟩',db:'🗄️',default:'📦'};
+let openLogs = new Set();
+
+function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),2200); }
+
+async function api(path, opts){
+  const r = await fetch(path, opts);
+  if (r.status === 401){ $('login').style.display='grid'; throw new Error('auth'); }
+  return r.json();
+}
+async function login(e){
+  e.preventDefault();
+  const r = await fetch('/api/login',{method:'POST',body:JSON.stringify({password:$('pw').value})});
+  if (r.ok){ $('login').style.display='none'; $('lerr').textContent=''; refresh(); loadSvcs(); }
+  else $('lerr').textContent='Wrong password';
+  return false;
+}
+async function logout(){ await fetch('/api/logout',{method:'POST'}); location.reload(); }
+
+function spark(id, data, color, max){
+  const c=$(id), dpr=devicePixelRatio||1, w=c.clientWidth, h=c.clientHeight;
+  c.width=w*dpr; c.height=h*dpr; const x=c.getContext('2d'); x.scale(dpr,dpr);
+  const pts=data.filter(v=>v!=null); if(pts.length<2) return;
+  const mx=max||Math.max(...pts)*1.15, mn=max?0:Math.min(...pts)*0.9, n=data.length;
+  x.beginPath();
+  data.forEach((v,i)=>{ if(v==null) return; const px=i/(n-1)*w, py=h-2-(v-mn)/((mx-mn)||1)*(h-4); i?x.lineTo(px,py):x.moveTo(px,py); });
+  x.strokeStyle=color; x.lineWidth=1.6; x.stroke();
+  x.lineTo(w,h); x.lineTo(0,h); x.closePath();
+  const g=x.createLinearGradient(0,0,0,h); g.addColorStop(0,color+'55'); g.addColorStop(1,color+'00'); x.fillStyle=g; x.fill();
+}
+const lvl = (p, warn=70, bad=90) => p>=bad?css('--bad'):p>=warn?css('--warn'):css('--accent');
+
+async function refresh(){
+  let s;
+  try { s = await api('/api/stats'); }
+  catch(e){ if(e.message!=='auth'){ $('live').className='dot down'; $('livetxt').textContent='Offline'; } return; }
+  $('live').className='dot'; $('livetxt').textContent='Live';
+  $('host').textContent=s.host; $('ip').textContent=s.ip;
+  $('uptime').textContent='up '+fmtT(s.uptime);
+  if (s.update){ const u=s.update, ago=fmtT(Date.now()/1000-u.time);
+    $('upd').innerHTML=`<span class="dot ${u.ok?(u.note?'idle':''):'down'}"></span>updated ${ago} ago`;
+    $('upd').title=`Weekly auto-update (Sun 3:30 AM)\n${u.count} package(s) upgraded${u.note?'\n'+u.note:''}${u.packages&&u.packages.length?'\n'+u.packages.join(', '):''}`; }
+  $('sshcmd').textContent=`ssh -p 8022 ${s.ip}`;
+  $('hubup').textContent='Dashboard running for '+fmtT(s.hub_uptime);
+  $('cpu').innerHTML=(s.cpu??'–')+'<small>%</small>';
+  $('load').textContent=s.load&&s.load.length?'load '+s.load.join(' '):'clock-based';
+  $('cores').innerHTML=(s.cores||[]).map(f=>`<div class="core" title="${f} MHz"><i style="height:${Math.min(100,f/1800*100)}%"></i><span>${f?(f/1000).toFixed(1):'off'}</span></div>`).join('');
+  const rp=Math.round(100*s.ram.used/s.ram.total);
+  $('ram').innerHTML=rp+'<small>%</small>'; $('ramtxt').textContent=`${fmtB(s.ram.used)} of ${fmtB(s.ram.total)}`+(s.ram.swap_total?` · swap ${fmtB(s.ram.swap_used)}`:'');
+  $('rambar').style.width=rp+'%'; $('rambar').style.background=lvl(rp,80,92);
+  if (s.storage){ const dp=Math.round(100*s.storage.used/s.storage.total);
+    $('disk').innerHTML=dp+'<small>%</small>'; $('disktxt').textContent=`${fmtB(s.storage.free)} free of ${fmtB(s.storage.total)}`;
+    $('diskbar').style.width=dp+'%'; $('diskbar').style.background=lvl(dp,80,92); }
+  const b=s.battery||{};
+  $('bat').innerHTML=(b.pct??'–')+'<small>%</small>';
+  $('battxt').textContent=[b.status?b.status.toLowerCase():null, b.temp!=null?`battery ${b.temp.toFixed(1)}°C`:null, s.temp!=null?`CPU ${s.temp}°C`:null].filter(Boolean).join(' · ')||'Install Termux:API for battery data';
+  $('batbar').style.width=(b.pct||0)+'%'; $('batbar').style.background=b.pct!=null&&b.pct<20?css('--bad'):css('--accent');
+  $('health').textContent=b.health?b.health.toLowerCase():'';
+  spark('sp-cpu',s.history.cpu,css('--accent2'),100);
+  spark('sp-ram',s.history.ram,css('--accent'),100);
+  spark('sp-temp',s.history.temp,css('--warn'));
+}
+
+async function loadSvcs(){
+  let list; try { list = await api('/api/services'); } catch(e){ return; }
+  const up=list.filter(s=>s.state==='up').length;
+  $('svcsum').textContent=`${up} of ${list.length} running`;
+  const host=location.hostname;
+  $('svcs').innerHTML=list.map(s=>{
+    const st=s.state==='up'?'':s.state==='down'?'idle':'down';
+    const label={up:'Running'+(s.since!=null?' · '+fmtT(s.since):''),down:'Stopped',missing:'Not installed',unknown:'Unknown'}[s.state];
+    const url=s.port&&s.web?`${location.protocol}//${host}:${s.port}${s.path||''}`:null;
+    return `<div class="card svc">
+      <div class="svc-top"><div class="svc-ico">${ICONS[s.icon]||ICONS.default}</div>
+        <div style="flex:1;min-width:0"><div class="svc-name">${s.name}</div><div class="svc-desc">${s.desc||''}</div></div>
+        <span class="pill"><span class="dot ${st}"></span>${label}</span></div>
+      <div class="svc-actions">
+        ${s.locked?'':`<button ${s.state==='up'?'disabled':''} onclick="act('${s.id}','start')">Start</button>
+        <button ${s.state!=='up'?'disabled':''} onclick="act('${s.id}','stop')">Stop</button>
+        <button ${s.state!=='up'?'disabled':''} onclick="act('${s.id}','restart')">Restart</button>`}
+        <button onclick="toggleLog('${s.id}')">Logs</button>
+        ${url&&s.state==='up'?`<a class="link" href="${url}" target="_blank" rel="noopener">Open :${s.port} ↗</a>`:s.port?`<span class="sub" style="margin-left:auto;align-self:center">port ${s.port}</span>`:''}
+      </div>
+      <pre class="log" id="log-${s.id}" style="display:${openLogs.has(s.id)?'block':'none'}"></pre>
+    </div>`;}).join('');
+  openLogs.forEach(fillLog);
+}
+async function act(id, op){
+  toast(`${op[0].toUpperCase()+op.slice(1)}ing ${id}…`);
+  const r = await api(`/api/services/${id}/${op}`,{method:'POST'});
+  toast(r.ok?`${id}: ${op} sent`:`${id}: ${r.msg||'failed'}`);
+  setTimeout(loadSvcs,1200);
+}
+async function fillLog(id){ const el=$('log-'+id); if(!el) return; const r=await api(`/api/services/${id}/log`); el.textContent=r.log||'(no log output yet)'; el.scrollTop=el.scrollHeight; }
+function toggleLog(id){ if(openLogs.has(id)) openLogs.delete(id); else openLogs.add(id); const el=$('log-'+id); el.style.display=openLogs.has(id)?'block':'none'; if(openLogs.has(id)) fillLog(id); }
+
+fetch('/api/me').then(r=>r.json()).then(m=>{ if(!m.authed) $('login').style.display='grid'; else { refresh(); loadSvcs(); } });
+setInterval(refresh,5000); setInterval(loadSvcs,10000);
+</script>
+</body>
+</html>

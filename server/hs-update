@@ -1,0 +1,78 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Weekly auto-update for the home server (run by cron, or by hand: hs-update)
+#  1. backs up PostgreSQL + PocketBase (keeps the last 4 of each)
+#  2. upgrades all Termux packages (self-hosted apps + system tools)
+#     - PostgreSQL MAJOR upgrades are held back: they need a manual data migration
+#  3. restarts the services and records the result for the dashboard
+set -u
+LOG=$HOME/server/update.log
+STATUS=$HOME/server/update-status.json
+BK=$HOME/server/backups
+SV=$PREFIX/var/service
+mkdir -p "$BK"
+exec >> "$LOG" 2>&1
+echo "===== $(date '+%F %T') update started"
+
+# never run twice at once
+exec 9>"$PREFIX/tmp/hs-update.lock"
+flock -n 9 || { echo "already running"; exit 0; }
+
+ok=1; note=""
+stamp=$(date +%F)
+
+# ---- 1. backups
+if pg_isready -h 127.0.0.1 -q; then
+  if pg_dumpall -h 127.0.0.1 -U admin | gzip > "$BK/postgres-$stamp.sql.gz"; then
+    echo "postgres backup ok ($(du -h "$BK/postgres-$stamp.sql.gz" | cut -f1))"
+  else ok=0; note="postgres backup failed"; fi
+fi
+if [ -d "$HOME/server/pb_data" ]; then
+  tar -czf "$BK/pocketbase-$stamp.tar.gz" -C "$HOME/server" pb_data && echo "pocketbase backup ok"
+fi
+ls -1t "$BK"/postgres-*.sql.gz 2>/dev/null | tail -n +5 | xargs -r rm -f
+ls -1t "$BK"/pocketbase-*.tar.gz 2>/dev/null | tail -n +5 | xargs -r rm -f
+
+if [ "$ok" = 0 ]; then
+  echo "backup failed -> skipping upgrade"
+else
+  # ---- 2. upgrade
+  apt-get update -q || { ok=0; note="repo update failed (network?)"; }
+fi
+
+if [ "$ok" = 1 ]; then
+  cur=$(dpkg-query -W -f='${Version}' postgresql 2>/dev/null | cut -d. -f1)
+  new=$(apt-cache policy postgresql | awk '/Candidate:/{print $2}' | cut -d. -f1)
+  if [ -n "$cur" ] && [ -n "$new" ] && [ "$cur" != "$new" ]; then
+    apt-mark hold postgresql >/dev/null
+    note="PostgreSQL $new available (on $cur) - held back, needs manual upgrade"
+    echo "$note"
+  else
+    apt-mark unhold postgresql >/dev/null 2>&1
+  fi
+  before=$(dpkg-query -W -f='${Package} ${Version}\n' | sort)
+  DEBIAN_FRONTEND=noninteractive apt-get -y -q \
+      -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade \
+    || { ok=0; note="upgrade failed - see update.log"; }
+  after=$(dpkg-query -W -f='${Package} ${Version}\n' | sort)
+  changed=$(comm -13 <(echo "$before") <(echo "$after") | awk '{print $1}')
+  count=$(echo "$changed" | grep -c . || true)
+  echo "upgraded $count package(s): $(echo $changed)"
+  apt-get -y -q autoclean >/dev/null
+
+  # ---- 3. restart services so they run the new versions
+  if [ "$count" -gt 0 ]; then
+    for s in postgres pocketbase files hub; do
+      [ -d "$SV/$s" ] && ! [ -f "$SV/$s/down" ] && sv restart "$SV/$s" >/dev/null && echo "restarted $s"
+    done
+    sv restart "$SV/sshd" >/dev/null   # existing SSH sessions survive
+  fi
+fi
+
+python - "$ok" "${count:-0}" "$note" "${changed:-}" <<'PY'
+import json, sys, time, os
+ok, count, note, changed = sys.argv[1] == "1", int(sys.argv[2]), sys.argv[3], sys.argv[4].split()
+json.dump({"time": time.time(), "ok": ok, "count": count, "note": note, "packages": changed[:50]},
+          open(os.path.expanduser("~/server/update-status.json"), "w"))
+PY
+echo "===== $(date '+%F %T') done (ok=$ok)"
+tail -n 2000 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"

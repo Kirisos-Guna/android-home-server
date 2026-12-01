@@ -1,0 +1,25 @@
+# secrets - never commit
+credentials.txt
+keys/
+*.pem
+.pgpass
+
+# downloaded third-party binaries
+platform-tools/
+apks/
+*.apk
+
+# Android build output / local machine config
+android-app/local.properties
+android-app/.gradle/
+android-app/.kotlin/
+android-app/build/
+android-app/app/build/
+android-app/.idea/
+*.iml
+
+# misc
+*.log
+.DS_Store
+Thumbs.db
+server/remove-n8n.sh

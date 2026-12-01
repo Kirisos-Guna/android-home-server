@@ -1,0 +1,46 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Keeps the home server alive 24/7.
+# If Android's low-memory killer takes the runit supervisor (or one runsv),
+# the services it started become orphans that block their ports. In that case
+# tear the whole tree down and start it cleanly. Recoveries go to watchdog.log.
+# Note: Android 8 truncates process names, so match on anchored command lines.
+LOG=$HOME/server/watchdog.log
+SVDIR=$PREFIX/var/service
+export SVDIR LOGDIR=$PREFIX/var/log
+RSD="^$PREFIX/bin/runsvdir "
+log() { echo "$(date '+%F %T') $*" >> "$LOG"; tail -n 300 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"; }
+
+full_restart() {
+  log "recovering: $1"
+  pkill -f "$RSD"; pkill -f '^runsv '; sleep 1
+  pkill -f '^svlogd '; pkill -f '^dufs '; pkill -f '^python -u hub.py'
+  pkill -f '^crond '; pkill -f '^pocketbase serve'; pkill -INT -f '^postgres -D'; sleep 3; rm -f $HOME/server/pgdata/postmaster.pid
+  pkill -f '^sshd -D'            # open SSH sessions survive, only the listener restarts
+  for d in $SVDIR/*; do pkill -f "$HOME/projects/$(basename "$d")/"; done
+  sleep 2
+  rm -rf $SVDIR/*/supervise $SVDIR/*/log/supervise $PREFIX/var/run/service-daemon.pid
+  service-daemon start >/dev/null 2>&1
+  sleep 10
+}
+
+problem() {
+  n_rsd=$(pgrep -f "$RSD" | wc -l)
+  n_svc=$(ls -d $SVDIR/*/ | wc -l)
+  n_runsv=$(pgrep -f '^runsv ' | wc -l)
+  if [ "$n_rsd" -ne 1 ]; then echo "supervisor count is $n_rsd"
+  elif [ "$n_runsv" -lt "$n_svc" ]; then echo "only $n_runsv of $n_svc runsv alive"
+  elif ps -eo ppid=,args= | grep -qE '^ *1 +(dufs |python -u hub.py|svlogd |pocketbase serve|postgres -D)'; then echo "orphaned service process"
+  fi
+}
+
+log "watchdog started (pid $$)"
+termux-wake-lock 2>/dev/null
+while true; do
+  p=$(problem)
+  if [ -n "$p" ]; then
+    sleep 15                      # confirm: new services take a few seconds to be picked up
+    p=$(problem)
+    [ -n "$p" ] && full_restart "$p"
+  fi
+  sleep 30
+done
